@@ -2,6 +2,17 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import '../models/media_item.dart';
+import 'scan_report.dart';
+
+/// Resultado da varredura das pastas incluídas (#151): os
+/// itens achados e as falhas nomeadas — pasta que não se lê
+/// vira entrada aqui, nunca um branco silencioso.
+class FolderScanResult {
+  final List<MediaItem> items;
+  final List<ScanFolderFailure> failures;
+
+  const FolderScanResult(this.items, this.failures);
+}
 
 class MediaScanner {
   static const Set<String> supportedExtensions = {
@@ -22,12 +33,16 @@ class MediaScanner {
     final lower = fullPath.toLowerCase();
     if (lower.contains('whatsapp') || lower.contains('com.whatsapp')) {
       return 'WhatsApp';
+      // Screenshot ANTES de câmera/DCIM (#151): a pasta de
+      // screenshots mora DENTRO de DCIM (DCIM/Screenshots) —
+      // checar 'dcim' primeiro classificava toda screenshot
+      // como Camera e o filtro Screenshots nascia vazio.
+    } else if (lower.contains('screenshot')) {
+      return 'Screenshots';
     } else if (lower.contains('camera') ||
         lower.contains('dcim') ||
         lower.contains('100andro')) {
       return 'Camera';
-    } else if (lower.contains('screenshot')) {
-      return 'Screenshots';
     } else if (lower.contains('telegram')) {
       return 'Telegram';
     } else if (lower.contains('download')) {
@@ -108,5 +123,66 @@ class MediaScanner {
     // Ordena do mais recente para o mais antigo
     items.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return items;
+  }
+
+  /// Varre as pastas incluídas pela pessoa (#151), **com
+  /// subpastas**, e devolve itens + falhas nomeadas. A origem
+  /// do item é a do caminho, quando reconhecível; senão, o
+  /// nome da pasta incluída — é ela que a pessoa escolheu.
+  Future<FolderScanResult> scanFoldersDetailed(
+      List<String> directoryPaths) async {
+    final all = <MediaItem>[];
+    final failures = <ScanFolderFailure>[];
+    for (final dirPath in directoryPaths) {
+      final dir = Directory(dirPath);
+      if (!await dir.exists()) {
+        failures.add(ScanFolderFailure(
+          dirPath,
+          'ERR_SCAN_PASTA_INACESSIVEL: $dirPath (pasta não existe)',
+        ));
+        continue;
+      }
+      final fallbackSource = p.basename(dirPath);
+      try {
+        await for (final entity
+            in dir.list(recursive: true, followLinks: false)) {
+          if (entity is! File) continue;
+          final ext = p.extension(entity.path).toLowerCase();
+          if (!supportedExtensions.contains(ext)) continue;
+          try {
+            final stat = await entity.stat();
+            final digest = await sha256.bind(entity.openRead()).single;
+            final hash = digest.toString();
+            var source = detectSource(entity.path);
+            if (source == 'Outros') source = fallbackSource;
+            all.add(
+              MediaItem(
+                id: hash,
+                filePath: entity.path,
+                fileName: p.basename(entity.path),
+                fileSize: stat.size,
+                createdAt: stat.modified,
+                sha256: hash,
+                source: source,
+                originalRelativePath: p.relative(entity.path, from: dirPath),
+                syncStatus: SyncStatus.pending,
+              ),
+            );
+          } catch (e) {
+            failures.add(ScanFolderFailure(
+              entity.path,
+              'ERR_SCAN_ARQUIVO_ILEGIVEL: ${entity.path} ($e)',
+            ));
+          }
+        }
+      } catch (e) {
+        failures.add(ScanFolderFailure(
+          dirPath,
+          'ERR_SCAN_PASTA_INACESSIVEL: $dirPath ($e)',
+        ));
+      }
+    }
+    all.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return FolderScanResult(all, failures);
   }
 }

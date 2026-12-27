@@ -96,8 +96,7 @@ void main() {
       addTearDown(() => dir.delete(recursive: true));
       final foto = File('${dir.path}/foto.jpg');
       await foto.writeAsString('conteudo-da-foto');
-      final esperado =
-          sha256.convert(await foto.readAsBytes()).toString();
+      final esperado = sha256.convert(await foto.readAsBytes()).toString();
 
       final ok = MediaStoreEntry(
         path: foto.path,
@@ -125,7 +124,8 @@ void main() {
   });
 
   group('MediaScanner.scanFoldersDetailed', () {
-    test('desce subpastas, ignora extensão fora do suporte e nomeia a '
+    test(
+        'desce subpastas, ignora extensão fora do suporte e nomeia a '
         'pasta que não existe', () async {
       final raiz = await Directory.systemTemp.createTemp('cafofo-folders');
       addTearDown(() => raiz.delete(recursive: true));
@@ -165,8 +165,7 @@ void main() {
       expect(report.resumo, contains('ERR_SCAN_SEM_PERMISSAO'));
     });
 
-    test('com itens, o resumo conta por fonte e nomeia a pasta falha',
-        () {
+    test('com itens, o resumo conta por fonte e nomeia a pasta falha', () {
       const report = ScanReport(
         permissionGranted: true,
         mediaStoreCount: 3,

@@ -6,6 +6,8 @@ import 'models/media_item.dart';
 import 'services/api_client.dart';
 import 'services/documents_provider.dart';
 import 'services/media_scanner.dart';
+import 'services/media_store_service.dart';
+import 'services/scan_report.dart';
 import 'services/offload_audit.dart';
 import 'services/offload_manager.dart';
 import 'services/permission_service.dart';
@@ -40,6 +42,10 @@ class _CafofoAppState extends State<CafofoApp> {
   bool _isSyncing = false;
   bool _isScanning = false;
   String? _syncProgressMessage;
+
+  /// Relatório da última varredura (#151): a galeria o mostra
+  /// sempre — o que o scan leu, o que não alcançou e por quê.
+  ScanReport? _scanReport;
 
   @override
   void initState() {
@@ -103,43 +109,95 @@ class _CafofoAppState extends State<CafofoApp> {
   }
 
   Future<void> _handleScanMedia() async {
-    // 1. Solicita permissão em runtime (no Android)
-    await PermissionService.requestStoragePermissions();
-
-    final home = Platform.environment['HOME'] ?? '';
-    final candidates = <String>[
-      '/storage/emulated/0/DCIM/Camera',
-      '/storage/emulated/0/DCIM',
-      '/storage/emulated/0/Pictures',
-      '/storage/emulated/0/Download',
-      '/sdcard/DCIM/Camera',
-      '/sdcard/Pictures',
-      '/sdcard/Download',
-      if (home.isNotEmpty) '$home/Pictures',
-      './test_media',
-    ];
+    // 1. Permissão primeiro, com a resposta RESPEITADA (#151):
+    // negada, o scan não roda mudo — o relatório nomeia o
+    // motivo e a galeria o mostra. (Antes o booleano era
+    // descartado e o branco não dizia nada.)
+    final granted = await PermissionService.requestStoragePermissions();
+    if (!granted) {
+      if (!mounted) return;
+      setState(() {
+        _scanReport = const ScanReport(permissionGranted: false);
+      });
+      return;
+    }
 
     if (mounted) {
       setState(() => _isScanning = true);
     }
     try {
-      // 2. Varredura + hash num isolate separado (#97): rodar
-      // isso na thread de UI era o ANR ao trocar de abas.
-      final scanned = await Isolate.run(
-        () => const MediaScanner().scanAll(candidates),
+      final scanned = <MediaItem>[];
+      var mediaCount = 0;
+      String? mediaError;
+      var unreadable = const <String>[];
+
+      if (Platform.isAndroid) {
+        // 2. A mídia do aparelho vem do MediaStore (#151):
+        // quem cataloga o aparelho é o Android — câmera,
+        // screenshots, WhatsApp, Telegram e downloads entram
+        // sem lista fixa de caminhos. Hash em isolate (#97).
+        try {
+          final entries = await MediaStoreService().queryEntries();
+          final hashed = await Isolate.run(
+            () => MediaStoreService.hashEntries(entries),
+          );
+          scanned.addAll(hashed.items);
+          mediaCount = hashed.items.length;
+          unreadable = hashed.unreadablePaths;
+        } catch (e) {
+          mediaError = '$e';
+        }
+      } else {
+        // Desktop/testes: varredura de diretórios como antes.
+        final home = Platform.environment['HOME'] ?? '';
+        final candidates = <String>[
+          '/storage/emulated/0/DCIM/Camera',
+          '/storage/emulated/0/DCIM',
+          '/storage/emulated/0/Pictures',
+          '/storage/emulated/0/Download',
+          '/sdcard/DCIM/Camera',
+          '/sdcard/Pictures',
+          '/sdcard/Download',
+          if (home.isNotEmpty) '$home/Pictures',
+          './test_media',
+        ];
+        final fromDirs = await Isolate.run(
+          () => const MediaScanner().scanAll(candidates),
+        );
+        scanned.addAll(fromDirs);
+        mediaCount = fromDirs.length;
+      }
+
+      // 3. Pastas incluídas pela pessoa (#151), com subpastas
+      // e falhas nomeadas no relatório.
+      final folderResult = await Isolate.run(
+        () =>
+            const MediaScanner().scanFoldersDetailed(_config.extraScanFolders),
       );
+      scanned.addAll(folderResult.items);
+
       if (!mounted) return;
-      // 3. Merge sem rebaixar status: item conhecido mantém o
-      // estado persistido (defeito 3 do #97 era o merge que
-      // substituía o item guardado pelo recém-varrido pendente).
+      // 4. Merge sem rebaixar status (#97), deduplicando por
+      // hash: o mesmo arquivo pode vir do MediaStore e de
+      // uma pasta incluída.
+      final seen = <String>{};
+      final uniqueScanned = scanned.where((item) => seen.add(item.id)).toList();
       final merged = SyncQueueStore.mergeScanned(
         persisted: List.of(_items),
-        scanned: scanned,
+        scanned: uniqueScanned,
       );
       setState(() {
         _items
           ..clear()
           ..addAll(merged);
+        _scanReport = ScanReport(
+          permissionGranted: true,
+          mediaStoreCount: mediaCount,
+          folderCount: folderResult.items.length,
+          folderFailures: folderResult.failures,
+          unreadablePaths: unreadable,
+          mediaStoreError: mediaError,
+        );
       });
       await _persistQueue();
     } finally {
@@ -386,6 +444,7 @@ class _CafofoAppState extends State<CafofoApp> {
         config: _config,
         isSyncing: _isSyncing,
         isScanning: _isScanning,
+        scanReport: _scanReport,
         syncProgressMessage: _syncProgressMessage,
         onTriggerOffload: _handleOffload,
         onTriggerSync: _handleSyncWithServer,
