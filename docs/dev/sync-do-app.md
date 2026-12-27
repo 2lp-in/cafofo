@@ -47,6 +47,51 @@ ano/mês tirados da data do item.
   conhecido mantém o status persistido (sincronizado não volta
   pra pendente por re-varredura); item novo entra como pendente.
 
+## A varredura: de onde vem a mídia (#151)
+
+Até o #151 o scan percorria uma lista fixa de caminhos com
+`dart:io`, **sem recursão**: screenshots (subpasta) ficavam de
+fora, WhatsApp/Telegram nem eram candidatos, e cada pasta
+inacessível era engolida por um `catch` silencioso — a tela
+mostrava o mesmo branco pra "sem mídia", "sem permissão" e
+"pasta inacessível", e o sync de lista vazia reportava
+"0 enviados, 0 erros". O contrato novo:
+
+1. **MediaStore é a fonte do aparelho (Android).** O scan
+   consulta o MediaStore (imagens + vídeos) pelo canal nativo
+   `in.twolp.cafofo/mediastore`: caminho, nome, tamanho, data,
+   MIME e caminho relativo de cada item. A origem
+   (Câmera/WhatsApp/Screenshots/Telegram/Download) sai do
+   caminho com o `detectSource` de sempre. Nada de lista fixa
+   de caminhos pra mídia do sistema: quem cataloga o aparelho
+   é o Android.
+2. **Pastas incluídas pela pessoa.** A configuração guarda
+   `extraScanFolders`: pastas que a pessoa adiciona nos
+   Ajustes (e remove quando quer). O scan as percorre **com
+   subpastas** via `dart:io`, pras extensões de mídia
+   suportadas; a origem do item é a pasta, quando o
+   `detectSource` não reconhece o caminho.
+3. **Fora do Android** (desktop/testes), vale a varredura de
+   diretórios como antes.
+4. **Permissão é respeitada e nomeada.** O resultado do
+   pedido de permissão manda no scan: negada, o scan não roda
+   mudo — a tela diz `ERR_SCAN_SEM_PERMISSAO` em linguagem
+   clara, com o caminho pra conceder. Permissão parcial
+   (Android 14+: "só selecionadas") vale pelo que o
+   MediaStore enxergar, e o relatório diz que a permissão é
+   parcial quando o sistema informar.
+5. **Relatório do scan, sempre.** Cada varredura produz um
+   relatório: quantos itens, quantos por fonte, quais pastas
+   incluídas falharam (caminho + motivo nomeado, ex.:
+   `ERR_SCAN_PASTA_INACESSIVEL: <path> (<motivo>)`) e o
+   estado da permissão. A galeria mostra o relatório; o
+   estado vazio só aparece com a causa escrita — "vazio de
+   verdade" continua sendo o único branco permitido.
+6. **Hash e fila não mudam.** O MediaStore devolve
+   metadados; o hash continua calculado do arquivo, por
+   stream, em isolate — o id do item segue sendo o sha256 e
+   o merge da fila segue por hash.
+
 ## Varredura fora da thread principal
 
 - Varredura de diretórios e cálculo de hash rodam em isolate
