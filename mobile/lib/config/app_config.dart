@@ -7,11 +7,17 @@ class AppConfig {
   final String password;
   final int retentionDays;
 
+  /// Pastas que a pessoa incluiu na varredura (#151): qualquer
+  /// pasta fora do alcance do MediaStore, varrida com
+  /// subpastas a cada scan. Gerida nos Ajustes.
+  final List<String> extraScanFolders;
+
   const AppConfig({
     this.serverUrl = '',
     this.username = '',
     this.password = '',
     this.retentionDays = 90,
+    this.extraScanFolders = const [],
   });
 
   bool get isConfigured =>
@@ -28,6 +34,7 @@ class AppConfig {
         'username': username,
         'password': password,
         'retentionDays': retentionDays,
+        'extraScanFolders': extraScanFolders,
       };
 
   factory AppConfig.fromJson(Map<String, dynamic> json) => AppConfig(
@@ -35,6 +42,11 @@ class AppConfig {
         username: json['username'] as String? ?? '',
         password: json['password'] as String? ?? '',
         retentionDays: json['retentionDays'] as int? ?? 90,
+        // Config antiga não tem o campo: nasce vazia (#151).
+        extraScanFolders: (json['extraScanFolders'] as List<dynamic>?)
+                ?.map((e) => e as String)
+                .toList() ??
+            const [],
       );
 
   static Future<String> defaultConfigFile() async {

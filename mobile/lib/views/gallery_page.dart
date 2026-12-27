@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import '../config/app_config.dart';
 import '../models/media_item.dart';
+import '../services/scan_report.dart';
 
 class GalleryPage extends StatefulWidget {
   final List<MediaItem> items;
@@ -11,6 +12,11 @@ class GalleryPage extends StatefulWidget {
   /// Varredura em andamento (#97): a tela mostra o estado real
   /// em vez do vazio falso de "nenhuma mídia" durante a varredura.
   final bool isScanning;
+
+  /// Relatório da última varredura (#151): o que o scan leu, o
+  /// que não alcançou e por quê. A tela o mostra sempre que ele
+  /// existe — branco silencioso é defeito.
+  final ScanReport? scanReport;
   final String? syncProgressMessage;
   final VoidCallback onTriggerOffload;
   final VoidCallback? onTriggerSync;
@@ -25,6 +31,7 @@ class GalleryPage extends StatefulWidget {
     this.config = const AppConfig(),
     this.isSyncing = false,
     this.isScanning = false,
+    this.scanReport,
     this.syncProgressMessage,
     required this.onTriggerOffload,
     this.onTriggerSync,
@@ -194,6 +201,48 @@ class _GalleryPageState extends State<GalleryPage> {
                 ],
               ),
             ),
+          if (widget.scanReport != null && !widget.isScanning)
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: widget.scanReport!.hasProblems
+                    ? Colors.amber.shade50
+                    : Colors.green.shade50,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: widget.scanReport!.hasProblems
+                      ? Colors.amber.shade300
+                      : Colors.green.shade200,
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    widget.scanReport!.hasProblems
+                        ? Icons.warning_amber_outlined
+                        : Icons.check_circle_outline,
+                    size: 16,
+                    color: widget.scanReport!.hasProblems
+                        ? Colors.amber.shade900
+                        : Colors.green.shade900,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      widget.scanReport!.resumo,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: widget.scanReport!.hasProblems
+                            ? Colors.amber.shade900
+                            : Colors.green.shade900,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -247,9 +296,12 @@ class _GalleryPageState extends State<GalleryPage> {
                                 ),
                                 const SizedBox(height: 16),
                                 Text(
-                                  _selectedSource == 'Todas'
-                                      ? 'Nenhuma foto ou vídeo na timeline local.'
-                                      : 'Nenhuma mídia encontrada da origem "$_selectedSource".',
+                                  widget.items.isEmpty &&
+                                          widget.scanReport != null
+                                      ? widget.scanReport!.resumo
+                                      : _selectedSource == 'Todas'
+                                          ? 'Nenhuma foto ou vídeo na timeline local.'
+                                          : 'Nenhuma mídia encontrada da origem "$_selectedSource".',
                                   style: const TextStyle(
                                       color: Colors.grey, fontSize: 16),
                                   textAlign: TextAlign.center,

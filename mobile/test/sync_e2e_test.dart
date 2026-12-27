@@ -86,4 +86,62 @@ void main() {
         : 'defina CAFOFO_E2E_BASE_URL — rode scripts/e2e-sync-local.sh',
     timeout: const Timeout(Duration(minutes: 3)),
   );
+
+  test(
+    'pasta incluída (#151): scan com subpasta lista e o sync pousa no servidor',
+    () async {
+      final config = AppConfig(serverUrl: baseUrl, username: 'e2e');
+      final api = ApiClient(config: config);
+      expect(await api.handshake(), isTrue,
+          reason: 'o servidor local do harness deve responder /health');
+
+      // Massa: pasta "incluída" com um arquivo na raiz e outro
+      // numa SUBPASTA — a forma que o scan antigo não enxergava.
+      final raiz = await Directory.systemTemp.createTemp('cafofo-e2e-151');
+      addTearDown(() => raiz.delete(recursive: true));
+      final pasta = Directory('${raiz.path}/Estudos');
+      final sub = Directory('${pasta.path}/aulas');
+      await sub.create(recursive: true);
+      final stamp = DateTime(2026, 12, 20, 10, 0);
+      final foto = File('${pasta.path}/foto-nova.jpg');
+      await foto
+          .writeAsBytes(List<int>.generate(1024, (i) => (i * 3 + 11) % 251));
+      await foto.setLastModified(stamp);
+      final print = File('${sub.path}/print-aula.png');
+      await print
+          .writeAsBytes(List<int>.generate(1024, (i) => (i * 5 + 7) % 251));
+      await print.setLastModified(stamp);
+
+      const scanner = MediaScanner();
+      final scan = await scanner.scanFoldersDetailed([pasta.path]);
+      expect(scan.failures, isEmpty);
+      expect(scan.items, hasLength(2),
+          reason: 'raiz + subpasta: o scan novo desce subpastas');
+      expect(scan.items.map((i) => i.source).toSet(), {'Estudos'});
+
+      final sync = WebDavSyncService(config: config);
+      final result = await sync.syncPendingMedia(scan.items);
+      expect(result.failedUploads, 0);
+      expect(result.successfulUploads, 2);
+      expect(
+          scan.items.every((i) => i.syncStatus == SyncStatus.synced), isTrue);
+
+      for (final item in scan.items) {
+        expect(await api.checkHash(item.sha256), isTrue,
+            reason: '${item.fileName} tem que constar no servidor por hash');
+      }
+      final listResponse = await http.get(
+        Uri.parse('$baseUrl/api/files?path=/Timeline/2026/12'),
+      );
+      expect(listResponse.statusCode, 200);
+      final listed = (jsonDecode(listResponse.body) as List<dynamic>)
+          .map((e) => (e as Map<String, dynamic>)['name'] as String)
+          .toSet();
+      expect(listed, containsAll(['foto-nova.jpg', 'print-aula.png']));
+    },
+    skip: enabled
+        ? false
+        : 'defina CAFOFO_E2E_BASE_URL — rode scripts/e2e-sync-local.sh',
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
 }

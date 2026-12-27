@@ -22,6 +22,11 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _usernameController;
   late final TextEditingController _passwordController;
   late final TextEditingController _retentionController;
+  final TextEditingController _folderController = TextEditingController();
+
+  /// Pastas incluídas na varredura (#151), editáveis aqui e
+  /// gravadas junto com o resto da configuração ao salvar.
+  late List<String> _extraFolders;
 
   bool _isTesting = false;
   String? _testMessage;
@@ -35,6 +40,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _passwordController = TextEditingController(text: widget.config.password);
     _retentionController =
         TextEditingController(text: widget.config.retentionDays.toString());
+    _extraFolders = List.of(widget.config.extraScanFolders);
   }
 
   @override
@@ -43,7 +49,21 @@ class _SettingsPageState extends State<SettingsPage> {
     _usernameController.dispose();
     _passwordController.dispose();
     _retentionController.dispose();
+    _folderController.dispose();
     super.dispose();
+  }
+
+  void _addFolder() {
+    final path = _folderController.text.trim();
+    if (path.isEmpty || _extraFolders.contains(path)) return;
+    setState(() {
+      _extraFolders.add(path);
+      _folderController.clear();
+    });
+  }
+
+  void _removeFolder(String path) {
+    setState(() => _extraFolders.remove(path));
   }
 
   Future<void> _testConnection() async {
@@ -100,6 +120,7 @@ class _SettingsPageState extends State<SettingsPage> {
         username: _usernameController.text.trim(),
         password: _passwordController.text.trim(),
         retentionDays: retention,
+        extraScanFolders: List.of(_extraFolders),
       );
 
       widget.onConfigSaved?.call(newConfig);
@@ -195,7 +216,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   labelText: 'Janela de Retenção (dias)',
                   prefixIcon: Icon(Icons.schedule_outlined),
                   border: OutlineInputBorder(),
-                  helperText: 'Dias antes de remover do dispositivo (padrão 90, por dispositivo)',
+                  helperText:
+                      'Dias antes de remover do dispositivo (padrão 90, por dispositivo)',
                 ),
                 keyboardType: TextInputType.number,
                 validator: (val) {
@@ -207,15 +229,88 @@ class _SettingsPageState extends State<SettingsPage> {
                 },
               ),
               const SizedBox(height: 20),
+              const Divider(),
+              const SizedBox(height: 8),
+              const Row(
+                children: [
+                  Icon(Icons.folder_outlined, size: 20),
+                  SizedBox(width: 8),
+                  Text(
+                    'Pastas incluídas na varredura',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Além das fotos e vídeos do aparelho, a varredura '
+                'percorre estas pastas — com subpastas — a cada scan. '
+                'Serve pra qualquer pasta fora do alcance da galeria '
+                'do sistema (ex.: /storage/emulated/0/Estudos). '
+                'Pasta que não puder ser lida aparece nomeada no '
+                'relatório da varredura, nunca some em silêncio.',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              const SizedBox(height: 8),
+              if (_extraFolders.isEmpty)
+                const Text(
+                  'Nenhuma pasta incluída.',
+                  style: TextStyle(fontSize: 13, color: Colors.grey),
+                )
+              else
+                ..._extraFolders.map(
+                  (folder) => ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.folder_open_outlined),
+                    title: Text(folder, style: const TextStyle(fontSize: 13)),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.remove_circle_outline),
+                      tooltip: 'Remover da varredura',
+                      onPressed: () => _removeFolder(folder),
+                    ),
+                  ),
+                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _folderController,
+                      decoration: const InputDecoration(
+                        labelText: 'Caminho da pasta',
+                        hintText: '/storage/emulated/0/Estudos',
+                        prefixIcon: Icon(Icons.create_new_folder_outlined),
+                        border: OutlineInputBorder(),
+                      ),
+                      onSubmitted: (_) => _addFolder(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: OutlinedButton.icon(
+                      onPressed: _addFolder,
+                      icon: const Icon(Icons.add),
+                      label: const Text('Incluir'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
               if (_testMessage != null)
                 Container(
                   margin: const EdgeInsets.only(bottom: 16),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: _testSuccess ? Colors.green.shade50 : Colors.red.shade50,
+                    color: _testSuccess
+                        ? Colors.green.shade50
+                        : Colors.red.shade50,
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(
-                      color: _testSuccess ? Colors.green.shade400 : Colors.red.shade400,
+                      color: _testSuccess
+                          ? Colors.green.shade400
+                          : Colors.red.shade400,
                     ),
                   ),
                   child: Row(
