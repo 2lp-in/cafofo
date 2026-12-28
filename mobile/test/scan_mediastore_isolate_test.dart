@@ -62,7 +62,8 @@ void main() {
       ]);
 
       expect(result.items, isEmpty);
-      expect(result.unreadablePaths, ['/caminho/que/nao/existe/cafofo-159.jpg']);
+      expect(
+          result.unreadablePaths, ['/caminho/que/nao/existe/cafofo-159.jpg']);
     });
 
     test('lista vazia volta vazia, sem exceção', () async {

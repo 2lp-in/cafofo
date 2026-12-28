@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
@@ -132,4 +133,19 @@ class MediaStoreService {
     items.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return MediaHashResult(items, unreadable);
   }
+}
+
+/// Despacha o hash das entradas do MediaStore pra outro
+/// isolate (#159). A closure captura só a cópia da lista —
+/// valor enviável. Quem chama (a tela) NÃO pode despachar com
+/// uma closure nascida no próprio método: o grafo capturado
+/// alcança o `WidgetsFlutterBinding`, o Dart recusa a mensagem
+/// ("object is unsendable") e o passo morria com
+/// `ERR_SCAN_MEDIASTORE` antes de qualquer hash. O molde é o
+/// de `scanFoldersInIsolate` do passo das pastas (#155).
+Future<MediaHashResult> hashMediaStoreInIsolate(List<MediaStoreEntry> entries) {
+  final captured = List<MediaStoreEntry>.of(entries);
+  return Isolate.run(
+    () => MediaStoreService.hashEntries(captured),
+  );
 }
