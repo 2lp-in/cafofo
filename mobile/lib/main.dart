@@ -113,7 +113,21 @@ class _CafofoAppState extends State<CafofoApp> {
     // negada, o scan não roda mudo — o relatório nomeia o
     // motivo e a galeria o mostra. (Antes o booleano era
     // descartado e o branco não dizia nada.)
-    final granted = await PermissionService.requestStoragePermissions();
+    // Canal nativo falho (#155) também nomeia: a exceção vira
+    // relatório, nunca "concedido" por omissão nem tela muda.
+    bool granted;
+    try {
+      granted = await PermissionService.requestStoragePermissions();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _scanReport = ScanReport(
+          permissionGranted: false,
+          erroInesperado: '$e',
+        );
+      });
+      return;
+    }
     if (!granted) {
       if (!mounted) return;
       setState(() {
@@ -125,12 +139,18 @@ class _CafofoAppState extends State<CafofoApp> {
     if (mounted) {
       setState(() => _isScanning = true);
     }
+    // Rede de proteção do handler inteiro (#155): qualquer
+    // exceção inesperada vira relatório nomeado, com os itens
+    // dos passos que tiveram sucesso preservados — a galeria
+    // nunca fica muda.
+    String? erroInesperado;
+    final scanned = <MediaItem>[];
+    var mediaCount = 0;
+    String? mediaError;
+    var unreadable = const <String>[];
+    var folderItems = <MediaItem>[];
+    var folderFailures = <ScanFolderFailure>[];
     try {
-      final scanned = <MediaItem>[];
-      var mediaCount = 0;
-      String? mediaError;
-      var unreadable = const <String>[];
-
       if (Platform.isAndroid) {
         // 2. A mídia do aparelho vem do MediaStore (#151):
         // quem cataloga o aparelho é o Android — câmera,
@@ -169,13 +189,20 @@ class _CafofoAppState extends State<CafofoApp> {
       }
 
       // 3. Pastas incluídas pela pessoa (#151), com subpastas
-      // e falhas nomeadas no relatório.
-      final folderResult = await Isolate.run(
-        () =>
-            const MediaScanner().scanFoldersDetailed(_config.extraScanFolders),
+      // e falhas nomeadas no relatório. O despacho é o da
+      // função de produção (#155): a closure do isolate
+      // captura só a lista — referenciar `_config` aqui
+      // capturava a tela e o isolate lançava na largada.
+      final folderResult = await scanFoldersInIsolate(
+        _config.extraScanFolders,
       );
+      folderItems = folderResult.items;
+      folderFailures = folderResult.failures;
       scanned.addAll(folderResult.items);
-
+    } catch (e) {
+      erroInesperado = 'ERR_SCAN_INESPERADO: $e';
+    }
+    try {
       if (!mounted) return;
       // 4. Merge sem rebaixar status (#97), deduplicando por
       // hash: o mesmo arquivo pode vir do MediaStore e de
@@ -193,10 +220,11 @@ class _CafofoAppState extends State<CafofoApp> {
         _scanReport = ScanReport(
           permissionGranted: true,
           mediaStoreCount: mediaCount,
-          folderCount: folderResult.items.length,
-          folderFailures: folderResult.failures,
+          folderCount: folderItems.length,
+          folderFailures: folderFailures,
           unreadablePaths: unreadable,
           mediaStoreError: mediaError,
+          erroInesperado: erroInesperado,
         );
       });
       await _persistQueue();

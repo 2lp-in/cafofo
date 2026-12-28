@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import '../models/media_item.dart';
@@ -185,4 +186,17 @@ class MediaScanner {
     all.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return FolderScanResult(all, failures);
   }
+}
+
+/// Despacha a varredura das pastas incluídas pra outro
+/// isolate (#155). A closure captura só a cópia da lista —
+/// valor enviável. Quem chama (a tela) NÃO pode referenciar
+/// os próprios campos dentro da closure: o objeto da tela não
+/// atravessa isolates e o `Isolate.run` lançava na largada,
+/// matando o scan em silêncio antes do relatório.
+Future<FolderScanResult> scanFoldersInIsolate(List<String> folders) {
+  final captured = List<String>.of(folders);
+  return Isolate.run(
+    () => const MediaScanner().scanFoldersDetailed(captured),
+  );
 }

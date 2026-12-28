@@ -14,9 +14,9 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mocambo/services/media_scanner.dart';
-import 'package:mocambo/services/permission_service.dart';
-import 'package:mocambo/services/scan_report.dart';
+import 'package:cafofo_mobile/services/media_scanner.dart';
+import 'package:cafofo_mobile/services/permission_service.dart';
+import 'package:cafofo_mobile/services/scan_report.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -33,7 +33,7 @@ void main() {
 
       expect(result.items, hasLength(2));
       expect(result.failures, isEmpty);
-      final names = result.items.map((i) => i.name).toSet();
+      final names = result.items.map((i) => i.fileName).toSet();
       expect(names, containsAll(<String>{'foto.jpg', 'video.mp4'}));
     });
 
@@ -78,11 +78,14 @@ void main() {
     test('exceção do canal nativo lança — nunca vira "concedido"', () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (call) async {
-            throw PlatformException(code: 'ERR_TESTE', message: 'falhou');
-          });
+        throw PlatformException(code: 'ERR_TESTE', message: 'falhou');
+      });
 
+      // O núcleo do canal, sem o portão de plataforma: é ele
+      // que não pode responder "concedido" quando o nativo
+      // falha (#155).
       await expectLater(
-        PermissionService.requestStoragePermissions(),
+        PermissionService.requestStoragePermissionsViaChannel(),
         throwsA(isA<PermissionChannelException>()),
       );
     });
