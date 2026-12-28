@@ -809,6 +809,137 @@ async fn test_webdav_write_in_ro_shared_folder_is_refused() {
     );
 }
 
+// --- WebDAV com token read (ticket #127) ---
+
+#[tokio::test]
+async fn test_webdav_read_methods_with_read_token() {
+    let fx = fixture().await;
+    let auth = format!("Bearer {}", fx.token);
+
+    // PROPFIND lista o espaço da dona do token.
+    let req = Request::builder()
+        .method("PROPFIND")
+        .uri("/dav/notas/")
+        .header("Authorization", &auth)
+        .header("Depth", "1")
+        .body(Body::empty())
+        .unwrap();
+    let res = fx.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(
+        res.status(),
+        StatusCode::MULTI_STATUS,
+        "PROPFIND WebDAV com token read"
+    );
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let listing = String::from_utf8_lossy(&bytes);
+    assert!(
+        listing.contains("azul.txt"),
+        "PROPFIND deve listar azul.txt: {listing}"
+    );
+
+    // GET devolve o conteúdo exato do arquivo.
+    let req = Request::builder()
+        .method("GET")
+        .uri("/dav/notas/azul.txt")
+        .header("Authorization", &auth)
+        .body(Body::empty())
+        .unwrap();
+    let res = fx.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK, "GET WebDAV com token read");
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(&bytes[..], b"documento azul da blau sobre o cafofo");
+    assert_eq!(sha256_hex(&bytes), fx.blau_hash);
+
+    // HEAD e OPTIONS também são leitura.
+    let req = Request::builder()
+        .method("HEAD")
+        .uri("/dav/notas/azul.txt")
+        .header("Authorization", &auth)
+        .body(Body::empty())
+        .unwrap();
+    let res = fx.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK, "HEAD WebDAV com token read");
+
+    let req = Request::builder()
+        .method("OPTIONS")
+        .uri("/dav/")
+        .header("Authorization", &auth)
+        .body(Body::empty())
+        .unwrap();
+    let res = fx.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "OPTIONS WebDAV com token read"
+    );
+
+    // Leitura em pasta compartilhada ro segue a ACL (#51).
+    let req = Request::builder()
+        .method("GET")
+        .uri("/dav/Compartilhados/cofre/azul.txt")
+        .header("Authorization", &auth)
+        .body(Body::empty())
+        .unwrap();
+    let res = fx.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "GET em pasta compartilhada ro com token read"
+    );
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(&bytes[..], b"documento azul compartilhado no cofre");
+}
+
+#[tokio::test]
+async fn test_webdav_write_methods_with_read_token_stay_403() {
+    let fx = fixture().await;
+    let auth = format!("Bearer {}", fx.token);
+
+    for (method, uri) in [
+        ("PUT", "/dav/notas/novo.txt"),
+        ("DELETE", "/dav/notas/azul.txt"),
+        ("MKCOL", "/dav/nova-pasta"),
+        ("MOVE", "/dav/notas/azul.txt"),
+        ("COPY", "/dav/notas/azul.txt"),
+        ("PROPPATCH", "/dav/notas/azul.txt"),
+    ] {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("Authorization", &auth);
+        if method == "MOVE" || method == "COPY" {
+            builder = builder.header("Destination", "/dav/notas/copia.txt");
+        }
+        let req = builder.body(Body::from("tentativa de escrita")).unwrap();
+        let res = fx.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::FORBIDDEN,
+            "{method} WebDAV com token read deve seguir 403"
+        );
+    }
+
+    // Nada foi escrito nem apagado: o arquivo segue legível e íntegro.
+    let req = Request::builder()
+        .method("GET")
+        .uri("/dav/notas/azul.txt")
+        .header("Authorization", &auth)
+        .body(Body::empty())
+        .unwrap();
+    let res = fx.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(sha256_hex(&bytes), fx.blau_hash);
+}
+
 #[tokio::test]
 async fn test_api_writes_with_rw_token() {
     let fx = fixture().await;
