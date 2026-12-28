@@ -1,6 +1,6 @@
 use axum::extract::{ConnectInfo, FromRequestParts};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use std::convert::Infallible;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -145,6 +145,13 @@ pub fn ensure_not_service_token(identity: &RequestIdentity) -> Result<(), Box<Re
 
 /// Guarda de escrita: token `read` recebe `403`; token `rw` e identidade
 /// comum passam, e as regras de escopo/ACL de cada rota decidem o resto.
+/// Métodos WebDAV de leitura (#127): os únicos que um token
+/// `read` pode exercer no WebDAV. Qualquer método fora desta
+/// lista é tratado como escrita por quem chama (fail-closed).
+pub fn is_webdav_read_method(method: &Method) -> bool {
+    matches!(method.as_str(), "PROPFIND" | "GET" | "HEAD" | "OPTIONS")
+}
+
 pub fn ensure_write_allowed(identity: &RequestIdentity) -> Result<(), Box<Response>> {
     match &identity.service_token {
         Some(token) if !token.scope.can_write() => Err(Box::new(

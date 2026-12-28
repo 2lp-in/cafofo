@@ -87,6 +87,29 @@ acima do teto; a CLI idem, via núcleo).
   nesta adoção (`ConfigGestao` com lista vazia) — cada usuária
   administra só os próprios tokens, como no #110.
 
+## WebDAV e o escopo do token (#127; reversão do #49)
+
+O #49 deixou o WebDAV **inteiro** fora do escopo `read`: o
+handler de `/dav/*` aplicava a guarda de escrita na entrada,
+antes do despacho por método, e token `read` recebia `403`
+até pra ler. O #127 **reverte** essa decisão:
+
+- Métodos WebDAV de **leitura** — `PROPFIND`, `GET`, `HEAD`,
+  `OPTIONS` — são **permitidos** pra token `read`, dentro do
+  espaço e das ACLs que já valem pra identidade (espaço da
+  dona do token + pastas compartilhadas, camada do #51).
+- Métodos de **escrita** — `PUT`, `DELETE`, `MKCOL`, `MOVE`,
+  `COPY`, `PROPPATCH`, `LOCK`, `UNLOCK` e qualquer outro fora
+  da lista de leitura — seguem com o mesmo `403`
+  ("Token de serviço é somente leitura") pra token `read`.
+- A guarda de escrita roda **por método**, na entrada do
+  handler WebDAV (`src/app.rs`), e não mais como portão único:
+  método fora da lista de leitura é tratado como escrita
+  (fail-closed).
+- Token `rw` e identidade comum (Remote-User/OIDC):
+  comportamento inalterado. A auditoria de acesso por token
+  segue registrada pra leitura e pra escrita.
+
 ## Formas da API (contrato §3.1 da crate)
 
 - Criar: `POST /api/service-tokens` com `nome`, `escopos`
@@ -130,7 +153,10 @@ da crate (que sucede as formas locais do #110: `name`/`scope`/
 7. as rotas de gestão autenticadas COM token de serviço são
    recusadas (`403` com token válido);
 8. `GET /tokens` serve a página da crate e nenhuma listagem
-   expõe token em claro.
+   expõe token em claro;
+9. token `read` no WebDAV (#127): PROPFIND lista (207) e GET
+   devolve o conteúdo com sha256 conferido; PUT e DELETE com
+   o mesmo token → `403`.
 
 Os testes Rust de `tests/service_tokens_web_test.rs` cobrem o
 contrato das rotas na nova forma, e `tests/service_token_test.rs`
