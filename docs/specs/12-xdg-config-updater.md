@@ -7,9 +7,9 @@
 
 O ticket mistura três frentes. Estado em 2026-12-13:
 
-1. **CI soberano → Banca**: já existe em grande parte — `deploy-banca`/
+1. **CI própria → Banca**: já existe em grande parte — `deploy-banca`/
    `deploy-apk` no `.forgejo/workflows/ci.yml` compilam no runner
-   soberano e publicam pacotes genéricos na Gambi; `package-apk.sh`
+   próprio e publicam pacotes genéricos na Gambi; `package-apk.sh`
    sobe o APK para o R2 e dispara o dispatch da Banca (spec
    `12-banca-pratilera-dispatch.md`). Não há publicação de binários no
    Codeberg no workflow atual (só fallback de pull da imagem Flutter).
