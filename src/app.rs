@@ -1,5 +1,8 @@
 use crate::api::{router as api_router, AppState};
-use crate::auth::{audit_access, ensure_write_allowed, extract_identity, peer_ip_from_extensions};
+use crate::auth::{
+    audit_access, ensure_write_allowed, extract_identity, is_webdav_read_method,
+    peer_ip_from_extensions,
+};
 use crate::config::Config;
 use crate::db::Database;
 use crate::pipelines::start_pipeline_worker;
@@ -100,11 +103,16 @@ pub async fn create_app(
                     Ok(id) => id,
                     Err(err) => return err.into_http_response(),
                 };
-            // WebDAV fica fora do escopo read (#49); token rw lê e escreve
-            // dentro do escopo da identidade, com ACL aplicada na camada
-            // WebDAV (#51).
-            if let Err(resp) = ensure_write_allowed(&identity) {
-                return *resp;
+            // Guarda de escrita por método (#127, reversão do #49):
+            // métodos WebDAV de leitura passam pra token read; os de
+            // escrita (e qualquer método fora da lista de leitura)
+            // seguem barrados na entrada, antes de qualquer efeito.
+            // Token rw lê e escreve dentro do escopo da identidade,
+            // com ACL aplicada na camada WebDAV (#51).
+            if !is_webdav_read_method(req.method()) {
+                if let Err(resp) = ensure_write_allowed(&identity) {
+                    return *resp;
+                }
             }
             audit_access(
                 &db,
