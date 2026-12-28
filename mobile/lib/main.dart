@@ -158,9 +158,7 @@ class _CafofoAppState extends State<CafofoApp> {
         // sem lista fixa de caminhos. Hash em isolate (#97).
         try {
           final entries = await MediaStoreService().queryEntries();
-          final hashed = await Isolate.run(
-            () => MediaStoreService.hashEntries(entries),
-          );
+          final hashed = await hashMediaStoreInIsolate(entries);
           scanned.addAll(hashed.items);
           mediaCount = hashed.items.length;
           unreadable = hashed.unreadablePaths;

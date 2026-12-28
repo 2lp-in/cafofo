@@ -99,6 +99,20 @@ mostrava o mesmo branco pra "sem mídia", "sem permissão" e
    o texto genérico de vazio. Vale também pro canal de
    permissão: exceção do canal nativo é erro nomeado, nunca
    "permissão concedida" por omissão.
+8. **O despacho do hash do MediaStore também é por função
+   de topo (#159).** O passo 1 não monta `Isolate.run`
+   dentro do handler: quem despacha é
+   `hashMediaStoreInIsolate(entries)`, função de topo que
+   copia a lista de entradas pra local e cruza o isolate
+   com a closure capturando só a cópia — o mesmo molde de
+   `scanFoldersInIsolate` do passo das pastas (#155). A
+   closure nascida dentro do método da tela captura o grafo
+   do `State` até o `WidgetsFlutterBinding` e o Dart recusa
+   a mensagem ("object is unsendable"), matando o passo com
+   `ERR_SCAN_MEDIASTORE` — defeito reproduzido na bancada
+   contra a dev.297. Falha real de consulta ou de hash
+   continua nomeada `ERR_SCAN_MEDIASTORE` no relatório; o
+   que este item proíbe é a morte por travessia.
 
 ## Varredura fora da thread principal
 
@@ -110,7 +124,12 @@ mostrava o mesmo branco pra "sem mídia", "sem permissão" e
   Referenciar campo da tela na closure captura o objeto da
   tela, que não atravessa isolates: o `Isolate.run` lança na
   largada (#155). Quem chama prepara os dados em locais
-  antes de despachar.
+  antes de despachar. E a regra vale pra **toda** travessia
+  do scan, não só pras pastas: cada passo que cruza isolate
+  tem a sua função de despacho de topo (`scanFoldersInIsolate`,
+  `hashMediaStoreInIsolate`), que copia os dados pra local
+  antes de despachar — nenhuma closure de `Isolate.run`
+  nasce dentro do método da tela (#159).
 - O hash é calculado por **stream** (`sha256` sobre
   `File.openRead()`), sem carregar o arquivo inteiro em memória:
   vídeo de gigabytes não pode custar gigabytes de RAM nem
