@@ -153,7 +153,10 @@ da crate (que sucede as formas locais do #110: `name`/`scope`/
 7. as rotas de gestão autenticadas COM token de serviço são
    recusadas (`403` com token válido);
 8. `GET /tokens` serve a página da crate e nenhuma listagem
-   expõe token em claro.
+   expõe token em claro;
+9. token `read` no WebDAV (#127): PROPFIND lista (207) e GET
+   devolve o conteúdo com sha256 conferido; PUT e DELETE com
+   o mesmo token → `403`.
 
 Os testes Rust de `tests/service_tokens_web_test.rs` cobrem o
 contrato das rotas na nova forma, e `tests/service_token_test.rs`

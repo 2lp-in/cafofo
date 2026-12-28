@@ -31,7 +31,10 @@
 #      recusadas (403) — token não gerencia token;
 #   8. a página /tokens é a da crate e nenhuma listagem expõe
 #      token em claro; o legado segue válido após o restart
-#      (migração idempotente, sem duplicar nem ressuscitar).
+#      (migração idempotente, sem duplicar nem ressuscitar);
+#   9. token `read` no WebDAV (#127): PROPFIND lista (207) e
+#      GET devolve o conteúdo com sha256 conferido; PUT e
+#      DELETE com o mesmo token → 403.
 #
 # Uso: bash scripts/e2e-tokens-web-local.sh
 # Requer: cargo (build do servidor e da CLI), curl, python3, sha256sum.
@@ -183,6 +186,28 @@ GOT="$(curl -s "$BASE/raw/via-token-web.txt" -H "$USER_HDR" | sha256sum | cut -d
 [ "$EXPECTED" = "$GOT" ] || fail "sha256 do arquivo via token ($GOT) difere do enviado ($EXPECTED)"
 echo "   arquivo no servidor, sha256=$EXPECTED"
 
+echo "== 9. token read lê no WebDAV e não escreve (#127) =="
+CREATE_CODE="$(curl -s -X POST "$BASE/api/service-tokens" \
+    -H "$USER_HDR" -H 'Content-Type: application/json' \
+    -d '{"nome":"web-read","escopos":["read"],"validade_dias":30}' \
+    -o "$WORK/created-read.json" -w '%{http_code}')"
+[ "$CREATE_CODE" = "201" ] || fail "criação do token read devolveu HTTP $CREATE_CODE: $(cat "$WORK/created-read.json")"
+READ_JSON="$(cat "$WORK/created-read.json")"
+READ_TOKEN="$(json_get "$READ_JSON" "d['token']")"
+PF_CODE="$(curl -s -u "lumen:$READ_TOKEN" -X PROPFIND -H 'Depth: 1' \
+    "$BASE/dav/" -o "$WORK/propfind.xml" -w '%{http_code}')"
+[ "$PF_CODE" = "207" ] || fail "PROPFIND com token read devolveu HTTP $PF_CODE (esperado 207)"
+grep -q 'via-token-web.txt' "$WORK/propfind.xml" || fail "PROPFIND com token read não listou via-token-web.txt"
+GOT_READ="$(curl -s -u "lumen:$READ_TOKEN" "$BASE/dav/via-token-web.txt" | sha256sum | cut -d' ' -f1)"
+[ "$EXPECTED" = "$GOT_READ" ] || fail "GET WebDAV com token read: sha256 ($GOT_READ) difere do esperado ($EXPECTED)"
+PUT_CODE="$(curl -s -u "lumen:$READ_TOKEN" -T "$WORK/subida.txt" \
+    "$BASE/dav/nao-pode.txt" -o /dev/null -w '%{http_code}')"
+[ "$PUT_CODE" = "403" ] || fail "PUT com token read devolveu HTTP $PUT_CODE (esperado 403)"
+DEL_CODE="$(curl -s -u "lumen:$READ_TOKEN" -X DELETE \
+    "$BASE/dav/via-token-web.txt" -o /dev/null -w '%{http_code}')"
+[ "$DEL_CODE" = "403" ] || fail "DELETE com token read devolveu HTTP $DEL_CODE (esperado 403)"
+echo "   token read: PROPFIND 207 listando, GET sha256 confere, PUT/DELETE 403"
+
 echo "== 7. gestão com identidade de token é recusada =="
 for METODO in GET POST DELETE; do
     ALVO="$BASE/api/service-tokens"
@@ -232,7 +257,7 @@ PUT_CODE="$(curl -s -u "lumen:$LEGACY_TOKEN" -T "$WORK/legado.txt" \
 case "$PUT_CODE" in 2*) ;; *) fail "token legado parou de autenticar após o restart (HTTP $PUT_CODE)";; esac
 LIST3="$(curl -s "$BASE/api/service-tokens" -H "$USER_HDR")"
 TOTAL="$(json_get "$LIST3" "len(d)")"
-[ "$TOTAL" = "3" ] || fail "listagem após restart tem $TOTAL tokens (esperado 3: legado, semente, web)"
+[ "$TOTAL" = "4" ] || fail "listagem após restart tem $TOTAL tokens (esperado 4: legado, semente, web, web-read)"
 stop_server
 
-echo "E2E-TOKENS OK: migração zero do legado (grupo preservado), criar/listar/revogar pela crate, catálogo conferido, loja única nos dois sentidos, Basic+WebDAV sha256=$EXPECTED, revogados=401 (API e CLI), gestão com token=403, nada em claro."
+echo "E2E-TOKENS OK: migração zero do legado (grupo preservado), criar/listar/revogar pela crate, catálogo conferido, loja única nos dois sentidos, Basic+WebDAV sha256=$EXPECTED, revogados=401 (API e CLI), gestão com token=403, nada em claro, token read lê no WebDAV e não escreve (#127)."
