@@ -91,12 +91,26 @@ mostrava o mesmo branco pra "sem mídia", "sem permissão" e
    metadados; o hash continua calculado do arquivo, por
    stream, em isolate — o id do item segue sendo o sha256 e
    o merge da fila segue por hash.
+7. **Nenhum passo mata a varredura em silêncio (#155).** O
+   handler inteiro tem rede de proteção: exceção inesperada
+   em qualquer passo vira relatório nomeado na tela
+   (`ERR_SCAN_INESPERADO: <erro>`), com os itens dos passos
+   que tiveram sucesso preservados — nunca galeria muda com
+   o texto genérico de vazio. Vale também pro canal de
+   permissão: exceção do canal nativo é erro nomeado, nunca
+   "permissão concedida" por omissão.
 
 ## Varredura fora da thread principal
 
 - Varredura de diretórios e cálculo de hash rodam em isolate
   separado. A thread de UI não faz trabalho pesado de varredura
   nem de sync (sintoma do ANR do #97).
+- **Closures de `Isolate.run` capturam só valores enviáveis**
+  (variáveis locais, parâmetros, funções estáticas/de topo).
+  Referenciar campo da tela na closure captura o objeto da
+  tela, que não atravessa isolates: o `Isolate.run` lança na
+  largada (#155). Quem chama prepara os dados em locais
+  antes de despachar.
 - O hash é calculado por **stream** (`sha256` sobre
   `File.openRead()`), sem carregar o arquivo inteiro em memória:
   vídeo de gigabytes não pode custar gigabytes de RAM nem

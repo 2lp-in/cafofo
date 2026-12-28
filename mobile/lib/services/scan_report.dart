@@ -30,6 +30,12 @@ class ScanReport {
   /// Erro nomeado da consulta ao MediaStore, quando houve.
   final String? mediaStoreError;
 
+  /// Erro inesperado de um passo da varredura (#155): a rede
+  /// de proteção do handler o captura e o relatório o nomeia
+  /// — a galeria nunca fica muda. O texto já vem nomeado
+  /// (`ERR_SCAN_...`) e o resumo o mostra como está.
+  final String? erroInesperado;
+
   const ScanReport({
     required this.permissionGranted,
     this.mediaStoreCount = 0,
@@ -37,6 +43,7 @@ class ScanReport {
     this.folderFailures = const [],
     this.unreadablePaths = const [],
     this.mediaStoreError,
+    this.erroInesperado,
   });
 
   int get totalItems => mediaStoreCount + folderCount;
@@ -44,12 +51,16 @@ class ScanReport {
   bool get hasProblems =>
       !permissionGranted ||
       mediaStoreError != null ||
+      erroInesperado != null ||
       folderFailures.isNotEmpty ||
       unreadablePaths.isNotEmpty;
 
   /// A frase que a tela mostra. Nunca é um branco mudo: ou
   /// conta o que achou, ou nomeia o que falhou.
   String get resumo {
+    if (erroInesperado != null) {
+      return erroInesperado!;
+    }
     if (!permissionGranted) {
       return 'ERR_SCAN_SEM_PERMISSAO: a permissão de fotos e vídeos '
           'não foi concedida — a varredura precisa dela. Conceda em '
