@@ -113,6 +113,49 @@ mostrava o mesmo branco pra "sem mídia", "sem permissão" e
    contra a dev.297. Falha real de consulta ou de hash
    continua nomeada `ERR_SCAN_MEDIASTORE` no relatório; o
    que este item proíbe é a morte por travessia.
+9. **A varredura entrega em lotes, sem esperar o passe
+   inteiro (#162).** Até o #159 o handler aguardava consulta
+   + hash de tudo + pastas pra só então montar a galeria:
+   numa biblioteca real, a tela ficava vazia atrás do
+   "Escaneando..." por todo o passe. O contrato novo: quem
+   orquestra é o `ScanRunner` (`services/scan_runner.dart`),
+   que emite **lotes** (`ScanBatch`) à medida que cada etapa
+   produz — o hash do MediaStore anda em **pedaços** (cada
+   pedaço cruza o isolate pela função de topo do item 8 e o
+   lote dele entra na galeria assim que volta), e as pastas
+   incluídas emitem **um lote por pasta**, pelo despacho de
+   topo do #155. Cada lote parcial:
+   - entra na galeria por **merge parcial**
+     (`SyncQueueStore.mergeBatch`): item novo entra, item
+     conhecido mantém status/favorito/erro — e item que a
+     varredura ainda não alcançou **não some** da lista no
+     meio do passe;
+   - atualiza o relatório como **parcial**
+     (`ScanReport.emAndamento`): a faixa diz "Varredura em
+     andamento: N itens até agora", com as falhas já
+     nomeadas até ali;
+   - persiste a fila, pra um processo morto no meio do
+     passe não perder o que já chegou.
+   O **merge final** (`mergeScanned`, semântica de sempre:
+   quem não foi reencontrado sai da lista) só roda quando o
+   runner emite o lote final (`done`), que também fecha o
+   relatório — a contagem e as falhas do relatório final
+   são as do passe inteiro, como no #151.
+   **Cancelar/recomeçar não deixa zumbi:** cada chamada do
+   handler carrega um número de geração; lote de geração
+   superada não se aplica (não mescla, não persiste, não
+   mexe no relatório nem no indicador) — tocar em escanear
+   de novo, ou a tela morrer no meio, encerra a varredura
+   velha sem corromper a fila. Se um passo lança no meio do
+   passe, vale o item 7: os lotes já aplicados ficam, o
+   merge final **não** roda, e o relatório fecha com
+   `ERR_SCAN_INESPERADO` e as contagens até ali.
+   **A guarda dos #155/#159 vale inteira:** o runner mora
+   em serviço, não na tela; toda travessia de isolate do
+   caminho incremental continua sendo função de topo com
+   cópia local (`hashMediaStoreInIsolate`,
+   `scanFoldersInIsolate`, `scanDesktopDirsInIsolate`) —
+   nenhuma closure nascida no handler cruza isolate.
 
 ## Varredura fora da thread principal
 
@@ -134,12 +177,21 @@ mostrava o mesmo branco pra "sem mídia", "sem permissão" e
   `File.openRead()`), sem carregar o arquivo inteiro em memória:
   vídeo de gigabytes não pode custar gigabytes de RAM nem
   segundos de UI travada.
+- A entrega incremental (#162) não muda isto: o `ScanRunner`
+  roda no isolate da tela só **orquestrando** — aguarda cada
+  pedaço voltar do isolate de trabalho e emite o lote; o
+  trabalho pesado (hash, percorrer pastas) segue inteiro nos
+  isolates despachados pelas funções de topo.
 
 ## Estados reais na tela
 
 A galeria distingue, sem exceção:
 
 - **varrendo**: indicador e texto de varredura em andamento;
+  do primeiro lote em diante (#162), a galeria já mostra os
+  itens que chegaram e a faixa de relatório parcial com a
+  contagem até agora — filtros e rolagem funcionam sobre o
+  que já está na lista;
 - **fila viva**: pendentes/enviando com progresso, e falhas com
   o motivo visível por item;
 - **vazio de verdade**: só depois de a varredura terminar sem

@@ -66,4 +66,34 @@ class SyncQueueStore {
     merged.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return merged;
   }
+
+  /// Merge de UM lote da varredura incremental (#162) sobre a
+  /// lista atual: o lote entra sem derrubar quem a varredura
+  /// ainda não alcançou — no meio do passe, a galeria mostra o
+  /// que já chegou MAIS o que já estava. Item conhecido mantém
+  /// status, erro e favorito (a mesma regra do merge final);
+  /// item novo entra como a varredura o trouxe. Quem some da
+  /// lista é só o merge final (`mergeScanned`), quando o passe
+  /// fecha e a ausência é fato, não atraso.
+  static List<MediaItem> mergeBatch({
+    required List<MediaItem> current,
+    required List<MediaItem> batch,
+  }) {
+    final byId = {for (final item in current) item.id: item};
+    final mergedById = <String, MediaItem>{
+      for (final item in current) item.id: item,
+    };
+    for (final fresh in batch) {
+      final known = byId[fresh.id];
+      if (known != null) {
+        fresh.syncStatus = known.syncStatus;
+        fresh.lastError = known.lastError;
+        fresh.favorite = known.favorite;
+      }
+      mergedById[fresh.id] = fresh;
+    }
+    final merged = mergedById.values.toList();
+    merged.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return merged;
+  }
 }

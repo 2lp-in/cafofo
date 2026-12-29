@@ -200,3 +200,15 @@ Future<FolderScanResult> scanFoldersInIsolate(List<String> folders) {
     () => const MediaScanner().scanFoldersDetailed(captured),
   );
 }
+
+/// Despacha a varredura de diretórios do desktop pra outro
+/// isolate (#162). É o terceiro despacho de topo do scan, no
+/// mesmo molde dos #155/#159: a closure captura só a cópia da
+/// lista de candidatos — quem orquestra (o `ScanRunner`) nunca
+/// monta closure de isolate com estado próprio.
+Future<List<MediaItem>> scanDesktopDirsInIsolate(List<String> candidates) {
+  final captured = List<String>.of(candidates);
+  return Isolate.run(
+    () => const MediaScanner().scanAll(captured),
+  );
+}
