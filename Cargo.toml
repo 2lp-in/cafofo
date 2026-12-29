@@ -1,6 +1,6 @@
 [package]
 name = "cafofo"
-version = "0.3.0-dev.319+20261229.26367c6"
+version = "0.3.0-dev.320+20261229.097d72c"
 edition = "2021"
 authors = ["Lumen Pink <hi@lumen.pink>"]
 description = "Sovereign personal cloud storage, WebDAV engine, and smart offload"
