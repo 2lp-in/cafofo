@@ -1,13 +1,12 @@
 import 'dart:io';
-import 'dart:isolate';
 import 'package:flutter/material.dart';
 import 'config/app_config.dart';
 import 'models/media_item.dart';
 import 'services/api_client.dart';
 import 'services/documents_provider.dart';
-import 'services/media_scanner.dart';
 import 'services/media_store_service.dart';
 import 'services/scan_report.dart';
+import 'services/scan_runner.dart';
 import 'services/offload_audit.dart';
 import 'services/offload_manager.dart';
 import 'services/permission_service.dart';
@@ -46,6 +45,11 @@ class _CafofoAppState extends State<CafofoApp> {
   /// Relatório da última varredura (#151): a galeria o mostra
   /// sempre — o que o scan leu, o que não alcançou e por quê.
   ScanReport? _scanReport;
+
+  /// Geração da varredura corrente (#162): cada toque em
+  /// escanear sobe o número e invalida a varredura anterior,
+  /// cujos lotes atrasados não se aplicam mais.
+  int _scanGeneration = 0;
 
   @override
   void initState() {
@@ -136,99 +140,106 @@ class _CafofoAppState extends State<CafofoApp> {
       return;
     }
 
+    // Geração anti-zumbi (#162): cada chamada nova invalida a
+    // anterior. Lote de geração superada não se aplica — não
+    // mescla, não persiste, não mexe no relatório nem no
+    // indicador — e a assinatura do fluxo é cancelada, então
+    // a varredura velha morre sem corromper a fila.
+    final generation = ++_scanGeneration;
     if (mounted) {
       setState(() => _isScanning = true);
     }
-    // Rede de proteção do handler inteiro (#155): qualquer
-    // exceção inesperada vira relatório nomeado, com os itens
-    // dos passos que tiveram sucesso preservados — a galeria
-    // nunca fica muda.
-    String? erroInesperado;
-    final scanned = <MediaItem>[];
-    var mediaCount = 0;
-    String? mediaError;
-    var unreadable = const <String>[];
-    var folderItems = <MediaItem>[];
-    var folderFailures = <ScanFolderFailure>[];
-    try {
-      if (Platform.isAndroid) {
-        // 2. A mídia do aparelho vem do MediaStore (#151):
-        // quem cataloga o aparelho é o Android — câmera,
-        // screenshots, WhatsApp, Telegram e downloads entram
-        // sem lista fixa de caminhos. Hash em isolate (#97).
-        try {
-          final entries = await MediaStoreService().queryEntries();
-          final hashed = await hashMediaStoreInIsolate(entries);
-          scanned.addAll(hashed.items);
-          mediaCount = hashed.items.length;
-          unreadable = hashed.unreadablePaths;
-        } catch (e) {
-          mediaError = '$e';
-        }
-      } else {
-        // Desktop/testes: varredura de diretórios como antes.
-        final home = Platform.environment['HOME'] ?? '';
-        final candidates = <String>[
-          '/storage/emulated/0/DCIM/Camera',
-          '/storage/emulated/0/DCIM',
-          '/storage/emulated/0/Pictures',
-          '/storage/emulated/0/Download',
-          '/sdcard/DCIM/Camera',
-          '/sdcard/Pictures',
-          '/sdcard/Download',
-          if (home.isNotEmpty) '$home/Pictures',
-          './test_media',
-        ];
-        final fromDirs = await Isolate.run(
-          () => const MediaScanner().scanAll(candidates),
-        );
-        scanned.addAll(fromDirs);
-        mediaCount = fromDirs.length;
-      }
 
-      // 3. Pastas incluídas pela pessoa (#151), com subpastas
-      // e falhas nomeadas no relatório. O despacho é o da
-      // função de produção (#155): a closure do isolate
-      // captura só a lista — referenciar `_config` aqui
-      // capturava a tela e o isolate lançava na largada.
-      final folderResult = await scanFoldersInIsolate(
-        _config.extraScanFolders,
-      );
-      folderItems = folderResult.items;
-      folderFailures = folderResult.failures;
-      scanned.addAll(folderResult.items);
-    } catch (e) {
-      erroInesperado = 'ERR_SCAN_INESPERADO: $e';
-    }
+    // Quem orquestra é o ScanRunner (#162): a mídia do
+    // aparelho vem do MediaStore em pedaços (#151), as
+    // pastas incluídas emitem um lote por pasta, e cada lote
+    // entra na galeria assim que a etapa fecha — a tela não
+    // espera mais o passe inteiro atrás do "Escaneando...".
+    // Os despachos de isolate são as funções de topo de
+    // sempre (#155/#159), montadas como padrão do runner.
+    final runner = ScanRunner(
+      queryEntries: () => MediaStoreService().queryEntries(),
+      hashChunk: hashMediaStoreInIsolate,
+    );
+    final home = Platform.environment['HOME'] ?? '';
+    final desktopCandidates = <String>[
+      '/storage/emulated/0/DCIM/Camera',
+      '/storage/emulated/0/DCIM',
+      '/storage/emulated/0/Pictures',
+      '/storage/emulated/0/Download',
+      '/sdcard/DCIM/Camera',
+      '/sdcard/Pictures',
+      '/sdcard/Download',
+      if (home.isNotEmpty) '$home/Pictures',
+      './test_media',
+    ];
+    final scannedAll = <MediaItem>[];
+    ScanReport? lastReport;
+    String? erroInesperado;
     try {
-      if (!mounted) return;
-      // 4. Merge sem rebaixar status (#97), deduplicando por
-      // hash: o mesmo arquivo pode vir do MediaStore e de
-      // uma pasta incluída.
-      final seen = <String>{};
-      final uniqueScanned = scanned.where((item) => seen.add(item.id)).toList();
-      final merged = SyncQueueStore.mergeScanned(
-        persisted: List.of(_items),
-        scanned: uniqueScanned,
-      );
-      setState(() {
-        _items
-          ..clear()
-          ..addAll(merged);
-        _scanReport = ScanReport(
-          permissionGranted: true,
-          mediaStoreCount: mediaCount,
-          folderCount: folderItems.length,
-          folderFailures: folderFailures,
-          unreadablePaths: unreadable,
-          mediaStoreError: mediaError,
-          erroInesperado: erroInesperado,
-        );
-      });
-      await _persistQueue();
+      await for (final batch in runner.run(
+        useMediaStore: Platform.isAndroid,
+        extraFolders: _config.extraScanFolders,
+        desktopCandidates: desktopCandidates,
+      )) {
+        if (!mounted || generation != _scanGeneration) return;
+        lastReport = batch.report;
+        if (!batch.done) {
+          // Lote parcial: merge que não derruba quem a
+          // varredura ainda não alcançou, relatório parcial
+          // na faixa e fila persistida — processo morto no
+          // meio do passe não perde o que já chegou.
+          scannedAll.addAll(batch.newItems);
+          setState(() {
+            _items
+              ..clear()
+              ..addAll(SyncQueueStore.mergeBatch(
+                current: List.of(_items),
+                batch: batch.newItems,
+              ));
+            _scanReport = batch.report;
+          });
+          await _persistQueue();
+        } else {
+          // Lote final: o merge de sempre (#97) sobre tudo
+          // que o passe trouxe — quem não foi reencontrado
+          // saiu do aparelho e sai da fila — e o relatório
+          // fechado do passe inteiro.
+          final merged = SyncQueueStore.mergeScanned(
+            persisted: List.of(_items),
+            scanned: scannedAll,
+          );
+          setState(() {
+            _items
+              ..clear()
+              ..addAll(merged);
+            _scanReport = batch.report;
+          });
+          await _persistQueue();
+        }
+      }
+    } catch (e) {
+      // Rede de proteção do handler inteiro (#155, item 7 do
+      // contrato): exceção inesperada no meio do passe vira
+      // relatório nomeado, os lotes já aplicados ficam e o
+      // merge final NÃO roda — a galeria nunca fica muda.
+      erroInesperado = 'ERR_SCAN_INESPERADO: $e';
     } finally {
-      if (mounted) {
-        setState(() => _isScanning = false);
+      if (mounted && generation == _scanGeneration) {
+        setState(() {
+          _isScanning = false;
+          if (erroInesperado != null) {
+            _scanReport = ScanReport(
+              permissionGranted: true,
+              mediaStoreCount: lastReport?.mediaStoreCount ?? 0,
+              folderCount: lastReport?.folderCount ?? 0,
+              folderFailures: lastReport?.folderFailures ?? const [],
+              unreadablePaths: lastReport?.unreadablePaths ?? const [],
+              mediaStoreError: lastReport?.mediaStoreError,
+              erroInesperado: erroInesperado,
+            );
+          }
+        });
       }
     }
   }

@@ -193,7 +193,12 @@ class _GalleryPageState extends State<GalleryPage> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Escaneando a galeria local...',
+                      // Com relatório parcial (#162), a faixa
+                      // diz o que já chegou e o que já falhou,
+                      // em vez do texto fixo de espera.
+                      widget.scanReport?.emAndamento == true
+                          ? widget.scanReport!.resumo
+                          : 'Escaneando a galeria local...',
                       style:
                           TextStyle(fontSize: 12, color: Colors.blue.shade900),
                     ),

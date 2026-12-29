@@ -36,6 +36,12 @@ class ScanReport {
   /// (`ERR_SCAN_...`) e o resumo o mostra como está.
   final String? erroInesperado;
 
+  /// Relatório parcial (#162): a varredura ainda está andando
+  /// e as contagens/falhas são as de até agora. O resumo muda
+  /// de forma — "Varredura em andamento: N itens até agora" —
+  /// nomeando desde já o que já falhou.
+  final bool emAndamento;
+
   const ScanReport({
     required this.permissionGranted,
     this.mediaStoreCount = 0,
@@ -44,6 +50,7 @@ class ScanReport {
     this.unreadablePaths = const [],
     this.mediaStoreError,
     this.erroInesperado,
+    this.emAndamento = false,
   });
 
   int get totalItems => mediaStoreCount + folderCount;
@@ -66,6 +73,26 @@ class ScanReport {
           'não foi concedida — a varredura precisa dela. Conceda em '
           'Ajustes do Android → Apps → Cafofo → Permissões e toque '
           'em Escanear de novo.';
+    }
+    if (emAndamento) {
+      // Parcial (#162): a contagem é a de até agora e as
+      // falhas já ocorridas já são nomeadas — a faixa não
+      // espera o passe fechar pra dizer o que quebrou.
+      final buffer = StringBuffer()
+        ..write('Varredura em andamento: $totalItems '
+            '${totalItems == 1 ? 'item' : 'itens'} até agora.');
+      if (mediaStoreError != null) {
+        buffer.write(' ERR_SCAN_MEDIASTORE: $mediaStoreError.');
+      }
+      if (folderFailures.isNotEmpty) {
+        buffer.write(' Pastas inacessíveis: '
+            '${folderFailures.map((f) => f.error).join('; ')}.');
+      }
+      if (unreadablePaths.isNotEmpty) {
+        buffer.write(' ${unreadablePaths.length} '
+            '${unreadablePaths.length == 1 ? 'arquivo não pôde ser lido' : 'arquivos não puderam ser lidos'}.');
+      }
+      return buffer.toString();
     }
     final buffer = StringBuffer();
     if (mediaStoreError != null) {

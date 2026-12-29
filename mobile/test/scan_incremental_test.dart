@@ -51,8 +51,7 @@ Future<MediaHashResult> hasherFalso(List<MediaStoreEntry> chunk) async {
 
 void main() {
   group('ScanRunner — emissão em lotes', () {
-    test('o hash anda em pedaços e os itens chegam antes do fim',
-        () async {
+    test('o hash anda em pedaços e os itens chegam antes do fim', () async {
       final entries = [
         entrada('a.jpg'),
         entrada('b.jpg'),
@@ -66,9 +65,10 @@ void main() {
         batchSize: 2,
       );
 
-      final batches = await runner
-          .run(useMediaStore: true, extraFolders: const [], desktopCandidates: const [])
-          .toList();
+      final batches = await runner.run(
+          useMediaStore: true,
+          extraFolders: const [],
+          desktopCandidates: const []).toList();
 
       // 3 lotes de hash (2+2+1) + o lote final.
       expect(batches.length, 4);
@@ -81,8 +81,7 @@ void main() {
       expect(parciais.first.report.totalItems, 2);
       expect(parciais[1].report.totalItems, 4);
       // Acumulado dos lotes = o total, sem duplicar.
-      final todos =
-          batches.expand((b) => b.newItems).map((i) => i.id).toList();
+      final todos = batches.expand((b) => b.newItems).map((i) => i.id).toList();
       expect(todos, hasLength(5));
       expect(todos.toSet(), hasLength(5));
       // O lote final fecha a conta no formato do #151.
@@ -101,9 +100,10 @@ void main() {
         queryEntries: () async => [entrada('a.jpg')],
         hashChunk: hasherFalso,
       );
-      final batches = await runner
-          .run(useMediaStore: true, extraFolders: const [], desktopCandidates: const [])
-          .toList();
+      final batches = await runner.run(
+          useMediaStore: true,
+          extraFolders: const [],
+          desktopCandidates: const []).toList();
       final parcial = batches.firstWhere((b) => !b.done);
       expect(parcial.report.resumo, contains('Varredura em andamento'));
       expect(parcial.report.resumo, contains('1 item até agora'));
@@ -119,13 +119,11 @@ void main() {
           const [],
         ),
       );
-      final batches = await runner
-          .run(
-            useMediaStore: true,
-            extraFolders: const ['/pasta'],
-            desktopCandidates: const [],
-          )
-          .toList();
+      final batches = await runner.run(
+        useMediaStore: true,
+        extraFolders: const ['/pasta'],
+        desktopCandidates: const [],
+      ).toList();
       final ids = batches.expand((b) => b.newItems).map((i) => i.id).toList();
       expect(ids, containsAll(<String>['id-a.jpg', 'id-pasta']));
       expect(ids.toSet(), hasLength(ids.length));
@@ -144,13 +142,11 @@ void main() {
         scanFolders: (folders) async =>
             FolderScanResult([itemDe('id-pasta')], const []),
       );
-      final batches = await runner
-          .run(
-            useMediaStore: true,
-            extraFolders: const ['/pasta'],
-            desktopCandidates: const [],
-          )
-          .toList();
+      final batches = await runner.run(
+        useMediaStore: true,
+        extraFolders: const ['/pasta'],
+        desktopCandidates: const [],
+      ).toList();
       final ultimo = batches.last;
       expect(ultimo.done, isTrue);
       expect(ultimo.report.mediaStoreError, contains('canal caiu'));
@@ -175,9 +171,10 @@ void main() {
         hashChunk: hasherQuebrado,
         batchSize: 2,
       );
-      final batches = await runner
-          .run(useMediaStore: true, extraFolders: const [], desktopCandidates: const [])
-          .toList();
+      final batches = await runner.run(
+          useMediaStore: true,
+          extraFolders: const [],
+          desktopCandidates: const []).toList();
       final ultimo = batches.last;
       // O primeiro pedaço (2 itens) entrou; o relatório final
       // nomeia o erro e conta só o que hasheou.
@@ -196,16 +193,13 @@ void main() {
       final runner = ScanRunner(
         queryEntries: () async => const [],
         hashChunk: hasherFalso,
-        scanFolders: (folders) async =>
-            const FolderScanResult([], [falha]),
+        scanFolders: (folders) async => const FolderScanResult([], [falha]),
       );
-      final batches = await runner
-          .run(
-            useMediaStore: true,
-            extraFolders: const ['/pasta-x'],
-            desktopCandidates: const [],
-          )
-          .toList();
+      final batches = await runner.run(
+        useMediaStore: true,
+        extraFolders: const ['/pasta-x'],
+        desktopCandidates: const [],
+      ).toList();
       final parcial = batches.firstWhere((b) => !b.done);
       expect(parcial.report.folderFailures, hasLength(1));
       expect(
@@ -223,13 +217,11 @@ void main() {
         hashChunk: hasherFalso,
         scanDesktop: (candidates) async => [itemDe('id-desk')],
       );
-      final batches = await runner
-          .run(
-            useMediaStore: false,
-            extraFolders: const [],
-            desktopCandidates: const ['/home/x/Pictures'],
-          )
-          .toList();
+      final batches = await runner.run(
+        useMediaStore: false,
+        extraFolders: const [],
+        desktopCandidates: const ['/home/x/Pictures'],
+      ).toList();
       expect(batches, hasLength(2));
       expect(batches.first.newItems.single.id, 'id-desk');
       expect(batches.last.done, isTrue);
@@ -252,13 +244,11 @@ void main() {
         queryEntries: () async => const [],
         hashChunk: hasherFalso,
       );
-      final batches = await runner
-          .run(
-            useMediaStore: true,
-            extraFolders: [pastaA.path, pastaB.path],
-            desktopCandidates: const [],
-          )
-          .toList();
+      final batches = await runner.run(
+        useMediaStore: true,
+        extraFolders: [pastaA.path, pastaB.path],
+        desktopCandidates: const [],
+      ).toList();
 
       final parciais = batches.where((b) => !b.done).toList();
       expect(parciais, hasLength(2));
