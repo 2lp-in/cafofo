@@ -54,9 +54,12 @@ Jobs:
   (`scripts/verify-apk-version.sh`, gost#87) antes de subir o artefato.
   O APK sai com **assinatura descartável de debug** — a assinatura de
   release não acontece na CI (ver "Assinatura do APK").
-- `build-container` — só o `docker build` da imagem do serviço (prova
-  de que o Dockerfile constrói). **Sem push**: o destino da imagem pra
-  CD é parte da pendência de contrato de entrega, abaixo.
+- `build-container` — constrói a imagem do serviço e, em push pra
+  `main` ou tag `v*` com os checks verdes, **publica no GHCR** com as
+  tags da versão (contrato na seção "Imagem de contêiner (GHCR)",
+  ticket #165). A prova de build roda sempre; os passos de login e
+  push só rodam com a variável de repo `IMAGE_PUBLISH=true` — sem
+  ela, pulam como verde (desacoplamento).
 - `publish` — a jusante dos dois builds (`needs: [build-multiarch,
   build-apk]`), baixa os artefatos e sobe o **pacote genérico** pra
   forja via `cccp package upload` (arquivos de `dist/packages/`, o
@@ -103,6 +106,47 @@ o verde do GitHub no head exato da branch antes do merge na forja);
   gerado tem que carregar exatamente o `VERSION` do commit
   (versionName) e o contador dev dele (versionCode), ou o job falha
   antes de qualquer artefato existir.
+
+## Imagem de contêiner (GHCR)
+
+Contrato fechado em 2026-12-29 (ticket #165): a imagem do serviço é
+**publicada pela CI no GHCR a cada merge na `main`** — em casa é só
+delivery, como em todo o resto deste desenho. Até aqui a esteira só
+construía a imagem localmente e nenhuma versão nova chegava a
+registro algum (a imagem dev.286 de produção foi publicada à mão na
+virada do #492, e a dev.308 idem, como destrava do #655): deploy de
+servidor sem fonte não é contrato, é improviso.
+
+- **Destino**: `ghcr.io/<owner>/<repo>`, derivado de
+  `github.repository` no run (hoje `ghcr.io/2lp-in/cafofo`). Nenhum
+  endereço da fábrica hardcoded no workflow: quem clonar publica —
+  se publicar — pro próprio namespace.
+- **Quando**: push pra `main` (e tags `v*`), a jusante dos checks
+  (`needs: [test]`). Branch de trabalho não publica imagem; o build
+  local do job segue como prova de que o Dockerfile constrói.
+- **Tags**: duas por versão, no padrão que a stack já consome — a
+  **curta** (`0.3.0-dev.NNN`, a base do `VERSION` antes do `+`) e a
+  **completa** (o `VERSION` inteiro com `+` trocado por `-`, que é
+  inválido em tag OCI: `0.3.0-dev.NNN-AAAAMMDD.<sha curto>`). Nada
+  de tag flutuante (`latest` é proibido pela GOST).
+- **Credencial**: o `GITHUB_TOKEN` do próprio run, com
+  `packages: write` declarado no job. Nenhuma credencial pessoal,
+  nenhum segredo novo.
+- **Desacoplamento**: a variável de repo `IMAGE_PUBLISH=true` liga
+  os passos de login e push (molde do trama). Sem ela, os passos
+  pulam como verde e um clone limpo roda a esteira inteira verde —
+  skip não é falha.
+- **Delivery**: o Kombinat só entrega. O compose da stack no host
+  aponta pra imagem do GHCR na tag da versão a entregar, e é dela
+  que a stack puxa. **Sem fallback pro registro da Gambi** (que está
+  descomissionando): se a imagem da versão não estiver no GHCR, o
+  deploy falha ruidoso — caminho único, fail fast. A virada do
+  compose no host é veículo próprio do tulipa-infra, depois da
+  prova deste contrato; não mora neste repo.
+- **Prova do contrato**: um merge qualquer na `main` resulta na
+  imagem da versão correspondente no GHCR, nas duas tags, puxável
+  pela stack. Verde no meio da cadeia não é entrega: a prova é a
+  imagem no registro, com digest.
 
 ## Assinatura do APK
 
@@ -167,8 +211,10 @@ ticket #139** (2026-12-25), pelo molde do Lauda:
 3. **Fonte de busca da entrega** — estabelecida: o `kn delivery`
    resolve os artefatos por (app, versão) a partir do **pacote
    genérico da forja** que o job `publish` sobe; o `location` de
-   cada descritor aponta pra esse pacote. Segue em aberto só o
-   destino da imagem de contêiner do `build-container`.
+   cada descritor aponta pra esse pacote. O destino da imagem de
+   contêiner do `build-container` foi a última pendência: fechado
+   pelo ticket #165 (2026-12-29) — é o GHCR, contrato na seção
+   "Imagem de contêiner (GHCR)".
 
 A prova deste desenho continua sendo a ponta: pacote publicado na
 versão do commit, despacho do Gossnab e o índice da Pratilera com a
@@ -179,9 +225,11 @@ entrada `in.twolp.cafofo` — verde no meio da cadeia não é entrega.
 - `tests/github_workflow_test.rs` — trava este desenho: workflow único
   no GitHub, `.forgejo/workflows` ausente, jobs e guardas, artefatos
   nomeados pela canônica, gate do gost#87, a esteira de publicação
-  do molde do Lauda (publish/notify/bump na ordem certa) e as
-  proibições que restam (sem push de imagem, sem token legado, sem
-  segredo de webhook), armadilhas acima.
+  do molde do Lauda (publish/notify/bump na ordem certa), a
+  publicação da imagem no GHCR (só no `build-container`, só pro
+  destino derivado de `github.repository`, só com `IMAGE_PUBLISH`)
+  e as proibições que restam (sem token legado, sem segredo de
+  webhook, sem outro push de imagem), armadilhas acima.
 - `tests/distribution_contract_test.rs` e
   `tests/canonical_apk_version_test.rs` — os trechos de workflow
   apontam pra `.github/workflows/ci.yml`.

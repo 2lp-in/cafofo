@@ -7,7 +7,10 @@
 # pacote generico pra forja pelo molde do Lauda (pacote + notify
 # OIDC + bump depois da publicacao — decisao da dona de 2026-12-25,
 # ticket #139; a clausula do gossnab#111 de que a CI nao publica
-# nada esta revogada neste repo). O APK sobe com assinatura
+# nada esta revogada neste repo). A imagem de conteiner do servico
+# e publicada no GHCR pelo job build-container (contrato do #165:
+# tags da versao, destino derivado de github.repository, publicacao
+# ligada pela variavel IMAGE_PUBLISH). O APK sobe com assinatura
 # descartavel de debug; a de release e aplicada pelo Kombinat na
 # delivery (cafofo#103, kombinat#75).
 name: CI
@@ -262,22 +265,57 @@ jobs:
           if-no-files-found: error
 
   build-container:
-    name: "Build Container Image"
+    name: "Build & Publish Container Image (GHCR)"
     if: github.server_url == 'https://github.com' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name == 'push'
     needs: [test]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: "Checkout repository"
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      # So o build: o destino da imagem (registro de onde a delivery
-      # busca) e a pendencia de contrato de entrega registrada em
-      # docs/dev/ci-github-e-delivery.md. Nenhum push improvisado.
-      - name: "Build local Docker Image"
+      # Contrato do #165 (docs/dev/ci-github-e-delivery.md): a CI
+      # publica a imagem do serviço no GHCR a cada merge na main;
+      # em casa é só delivery. As tags são as da versão: a curta
+      # (a base do VERSION, antes do '+') e a completa (o VERSION
+      # inteiro com '+' trocado por '-', que é inválido em tag
+      # OCI) — o padrão que a stack já consome.
+      - name: "Determine Version & Image Tags"
+        id: meta
         run: |
-          docker build -t cafofo:ci -f ./Dockerfile .
+          RAW_VER=$(cat VERSION 2>/dev/null || grep -m1 '^version =' Cargo.toml | cut -d '"' -f2)
+          echo "tag_curta=${RAW_VER%%+*}" >> $GITHUB_OUTPUT
+          echo "tag_completa=${RAW_VER//+/-}" >> $GITHUB_OUTPUT
+          echo "image=ghcr.io/${{ github.repository }}" >> $GITHUB_OUTPUT
+
+      # A prova de build roda sempre: o Dockerfile tem que
+      # construir em todo push pra main, publique ou não.
+      - name: "Build Docker Image"
+        run: |
+          docker build \
+            -t "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag_completa }}" \
+            -t "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag_curta }}" \
+            -f ./Dockerfile .
+
+      # Desacoplamento (molde do trama): a publicação só acontece
+      # com a variável de repo IMAGE_PUBLISH=true. Sem ela, os dois
+      # passos abaixo pulam como verde e um clone limpo roda a
+      # esteira inteira verde — skip não é falha. O destino deriva
+      # de github.repository (nenhum endereço da fábrica hardcoded)
+      # e não há fallback pro registro da Gambi: caminho único.
+      - name: "Log in to GHCR"
+        if: vars.IMAGE_PUBLISH == 'true'
+        run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: "Push Docker Image to GHCR"
+        if: vars.IMAGE_PUBLISH == 'true'
+        run: |
+          docker push "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag_completa }}"
+          docker push "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag_curta }}"
 
   publish:
     name: "Publish All Artifacts to Forgejo Generic Packages"

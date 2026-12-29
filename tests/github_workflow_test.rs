@@ -1,6 +1,7 @@
 //! Contrato da CI no GitHub e da delivery em casa (ticket #99,
 //! desenho de 2026-12-20; publicação revista no ticket #139, decisão
-//! da dona de 2026-12-25) — ver `docs/dev/ci-github-e-delivery.md`.
+//! da dona de 2026-12-25; destino da imagem fechado no ticket #165,
+//! 2026-12-29: GHCR) — ver `docs/dev/ci-github-e-delivery.md`.
 //!
 //! Trava o desenho: tudo roda no GitHub (checks E builds) num
 //! workflow único, `.forgejo/workflows` não existe mais, os artefatos
@@ -213,17 +214,46 @@ fn build_apk_roda_o_gate_canonico_antes_de_subir_o_artefato() {
 }
 
 #[test]
-fn build_container_so_constroi_sem_push() {
+fn build_container_publica_a_imagem_no_ghcr() {
+    // Ticket #165 (2026-12-29): o destino da imagem foi fechado —
+    // é o GHCR, publicado pela CI a cada merge na main, e em casa
+    // é só delivery. O job constrói sempre (a prova do Dockerfile
+    // segue de pé) e empurra só com a variável IMAGE_PUBLISH
+    // ligada: sem ela, os passos de push pulam como verde
+    // (desacoplamento, molde do trama).
     let w = workflow();
-    let bloco = bloco_job(&w, "build-container:", None);
+    let bloco = bloco_job(&w, "build-container:", Some("publish:"));
     assert!(
         bloco.contains("docker build"),
         "build-container deve construir a imagem do serviço"
     );
     assert!(
-        !bloco.contains("docker push"),
-        "build-container não empurra a imagem: o destino dela é a pendência \
-         de contrato de entrega (docs/dev/ci-github-e-delivery.md)"
+        bloco.contains("docker push"),
+        "build-container deve empurrar a imagem pro GHCR (contrato do #165)"
+    );
+    assert!(
+        bloco.contains("ghcr.io/${{ github.repository }}"),
+        "o destino da imagem deriva de github.repository, sem endereço da fábrica hardcoded"
+    );
+    assert!(
+        bloco.contains("vars.IMAGE_PUBLISH"),
+        "o push é ligado pela variável de repo IMAGE_PUBLISH (sem ela, pula como verde)"
+    );
+    assert!(
+        bloco.contains("packages: write"),
+        "o job declara packages: write pro GITHUB_TOKEN do run publicar no GHCR"
+    );
+    assert!(
+        bloco.contains("docker login ghcr.io"),
+        "o login no GHCR usa o token do próprio run, sem credencial pessoal"
+    );
+    assert!(
+        !bloco.contains("gambi.2lp.in"),
+        "sem fallback pro registro da Gambi: caminho único pro GHCR (fail fast)"
+    );
+    assert!(
+        !bloco.contains(":latest"),
+        "a imagem não ganha tag flutuante: só as tags da versão (GOST)"
     );
 }
 
@@ -233,14 +263,14 @@ fn workflow_publica_pelo_molde_do_lauda_sem_vazar_casa() {
     // pacote genérico na forja pelo molde do Lauda — a cláusula do
     // gossnab#111 ("a CI não publica nada") está revogada neste
     // repo. O que segue proibido é o que vaza casa ou atalha a
-    // entrega: push de imagem, token de Cloudflare, o segredo de
-    // webhook aposentado pelo OIDC, credencial de registro em
-    // arquivo e o dispatch legado pra Banca.
+    // entrega: token de Cloudflare, o segredo de webhook
+    // aposentado pelo OIDC, credencial de registro em arquivo e o
+    // dispatch legado pra Banca. Push de imagem saiu da lista no
+    // ticket #165, mas escopado: só o do build-container pro GHCR.
     let w = workflow();
     for proibido in [
         "GIT_2LP_TOKEN",
         "CLOUDFLARE_API_TOKEN",
-        "docker push",
         "notify-banca",
         "credentials.toml",
         "GOSSNAB_GITHUB_WEBHOOK_SECRET",
@@ -271,6 +301,15 @@ fn workflow_publica_pelo_molde_do_lauda_sem_vazar_casa() {
     assert!(
         publish.contains("descriptor-cafofo"),
         "publish emite os descritores dos artefatos pro manifesto do notify"
+    );
+    // O único push de imagem do workflow é o do build-container
+    // pro GHCR (contrato do #165): nenhum outro job empurra imagem.
+    let container = bloco_job(&w, "build-container:", Some("publish:"));
+    assert_eq!(
+        w.matches("docker push").count(),
+        container.matches("docker push").count(),
+        "docker push só pode existir dentro do build-container \
+         (publicação da imagem no GHCR, ticket #165)"
     );
 }
 
