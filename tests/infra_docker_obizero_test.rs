@@ -84,10 +84,11 @@ fn test_caddyfile_reverse_proxy_and_vpn_routing() {
 #[test]
 fn test_ci_cd_docker_build_and_obizero_deploy() {
     // Desenho do ticket #99: o workflow único é o do GitHub; o da forja
-    // foi aposentado. O job de contêiner só CONSTRÓI a imagem — o push
-    // pro registro e o deploy são da delivery (Kombinat), e o destino
-    // da imagem construída no GitHub é a pendência de contrato de
-    // entrega registrada em docs/dev/ci-github-e-delivery.md.
+    // foi aposentado. O job de contêiner constrói a imagem e — desde o
+    // contrato do ticket #165 (2026-12-29), que fechou a pendência de
+    // entrega registrada em docs/dev/ci-github-e-delivery.md — publica
+    // no GHCR com as tags da versão. O deploy segue sendo da delivery
+    // (Kombinat): publicar a imagem é da CI, entregar é de casa.
     assert!(
         !Path::new(".forgejo/workflows/ci.yml").exists(),
         ".forgejo/workflows/ci.yml foi aposentado no ticket #99"
@@ -105,8 +106,12 @@ fn test_ci_cd_docker_build_and_obizero_deploy() {
         "Workflow ci.yml deve construir a imagem do serviço"
     );
     assert!(
-        !ci_content.contains("docker push"),
-        "Workflow ci.yml não empurra imagem pra registro nenhum: publish é da delivery (gossnab#111)"
+        ci_content.contains("docker push"),
+        "Workflow ci.yml publica a imagem do serviço no GHCR (contrato do #165)"
+    );
+    assert!(
+        ci_content.contains("ghcr.io/${{ github.repository }}"),
+        "o destino da imagem deriva de github.repository, sem endereço hardcoded (#165)"
     );
     // Deploy direto via SSH segue proibido (CD gerenciado pelo Kombinat)
     assert!(
